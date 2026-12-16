@@ -88,6 +88,11 @@ Each web app's settings can independently set `https_only` (default `true`),
 `minimum_tls_version` (default `1.2`), and `ftps_state` (default `Disabled`).
 Changing these security defaults can permit insecure traffic or public access.
 
+The reusable Key Vault module is available at `modules/key-vault` for consumers
+that need a vault. It uses RBAC authorization, enables purge protection by
+default, and retains deleted objects for 90 days. The root configuration in
+this repository does not instantiate the Key Vault module.
+
 Use the `storage_accounts` and `app_services` outputs to inspect each numbered
 resource's generated name and ID.
 
