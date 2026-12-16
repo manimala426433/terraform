@@ -1,0 +1,31 @@
+trigger: none
+pr: none
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  # This project currently lives under terraform-co in the repository.
+  terraformDirectory: '$(Build.SourcesDirectory)/terraform-co'
+
+stages:
+- template: pipelines/environment.yml
+  parameters:
+    environment: dev
+    serviceConnection: terraform-dev
+    dependsOn: []
+    requireApproval: false
+
+- template: pipelines/environment.yml
+  parameters:
+    environment: stage
+    serviceConnection: terraform-stage
+    dependsOn: [Apply_dev]
+    requireApproval: true
+
+- template: pipelines/environment.yml
+  parameters:
+    environment: prod
+    serviceConnection: terraform-prod
+    dependsOn: [Apply_stage]
+    requireApproval: true

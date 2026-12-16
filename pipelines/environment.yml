@@ -1,0 +1,102 @@
+parameters:
+- name: environment
+  type: string
+- name: serviceConnection
+  type: string
+- name: dependsOn
+  type: object
+- name: requireApproval
+  type: boolean
+
+stages:
+- stage: Plan_${{ parameters.environment }}
+  dependsOn: ${{ parameters.dependsOn }}
+  jobs:
+  - job: Plan
+    steps:
+    - checkout: self
+    - template: install-terraform.yml
+    - task: AzureCLI@2
+      displayName: Plan ${{ parameters.environment }}
+      inputs:
+        azureSubscription: ${{ parameters.serviceConnection }}
+        scriptType: bash
+        scriptLocation: inlineScript
+        addSpnToEnvironment: true
+        workingDirectory: $(terraformDirectory)
+        inlineScript: |
+          set -euo pipefail
+          : "${idToken:?A workload identity federation service connection is required}"
+          export ARM_USE_OIDC=true ARM_USE_AZUREAD=true
+          export ARM_CLIENT_ID="$servicePrincipalId" ARM_TENANT_ID="$tenantId"
+          export ARM_SUBSCRIPTION_ID
+          ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+          test -n "$ARM_SUBSCRIPTION_ID"
+          terraform init -input=false -lockfile=readonly \
+            -backend-config="container_name=$TARGET_ENVIRONMENT"
+          terraform workspace select -or-create "$TARGET_ENVIRONMENT"
+          mkdir -p "$PLAN_DIRECTORY"
+          terraform plan -input=false -lock-timeout=5m \
+            -var-file="environments/$TARGET_ENVIRONMENT.tfvars" \
+            -var="subscription_id=$ARM_SUBSCRIPTION_ID" \
+            -out="$PLAN_DIRECTORY/plan.tfplan"
+          terraform show -no-color "$PLAN_DIRECTORY/plan.tfplan" > "$PLAN_DIRECTORY/plan.txt"
+      env:
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+        TARGET_ENVIRONMENT: ${{ parameters.environment }}
+        PLAN_DIRECTORY: $(Build.ArtifactStagingDirectory)/plan
+    - publish: $(Build.ArtifactStagingDirectory)/plan
+      artifact: plan_${{ parameters.environment }}
+      displayName: Publish plan for review
+
+- stage: Apply_${{ parameters.environment }}
+  dependsOn: Plan_${{ parameters.environment }}
+  jobs:
+  - ${{ if eq(parameters.requireApproval, true) }}:
+    - job: Approval
+      pool: server
+      timeoutInMinutes: 4320
+      steps:
+      - task: ManualValidation@1
+        timeoutInMinutes: 1440
+        inputs:
+          notifyUsers: ''
+          instructions: Review the plan_${{ parameters.environment }} artifact before approving.
+          onTimeout: reject
+  - deployment: Apply
+    ${{ if eq(parameters.requireApproval, true) }}:
+      dependsOn: Approval
+    environment: terraform-${{ parameters.environment }}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: none
+          - checkout: self
+          - download: current
+            artifact: plan_${{ parameters.environment }}
+          - template: install-terraform.yml
+          - task: AzureCLI@2
+            displayName: Apply reviewed ${{ parameters.environment }} plan
+            inputs:
+              azureSubscription: ${{ parameters.serviceConnection }}
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              workingDirectory: $(terraformDirectory)
+              inlineScript: |
+                set -euo pipefail
+                : "${idToken:?A workload identity federation service connection is required}"
+                export ARM_USE_OIDC=true ARM_USE_AZUREAD=true
+                export ARM_CLIENT_ID="$servicePrincipalId" ARM_TENANT_ID="$tenantId"
+                export ARM_SUBSCRIPTION_ID
+                ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+                test -n "$ARM_SUBSCRIPTION_ID"
+                terraform init -input=false -lockfile=readonly \
+                  -backend-config="container_name=$TARGET_ENVIRONMENT"
+                terraform workspace select "$TARGET_ENVIRONMENT"
+                terraform apply -input=false -lock-timeout=5m "$PLAN_FILE"
+            env:
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+              TARGET_ENVIRONMENT: ${{ parameters.environment }}
+              PLAN_FILE: $(Pipeline.Workspace)/plan_${{ parameters.environment }}/plan.tfplan

@@ -1,0 +1,9 @@
+.terraform/
+terraform.tfstate.d/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!environments/*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
